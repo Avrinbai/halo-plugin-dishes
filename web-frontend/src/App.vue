@@ -124,7 +124,9 @@ onMounted(() => {
     <div v-if="showGuardFallback" class="access-mask">
       <div class="access-card">
         <h3 class="access-title">访问校验异常</h3>
-        <p class="access-desc">未能正确获取鉴权状态，请重试。</p>
+        <p class="access-desc">
+          未能正确获取鉴权状态。请确认插件已启用，并完整重启过 Halo 后再试。
+        </p>
         <p v-if="authError" class="access-error">{{ authError }}</p>
         <button class="access-btn" @click="refreshAccessStatus">重试</button>
       </div>

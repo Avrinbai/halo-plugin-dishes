@@ -3,14 +3,116 @@ function apiBase(): string {
   return ''
 }
 
+const APIS_PUBLIC_PREFIX = '/apis/plugins/dishes/public'
+const PLUGINS_PUBLIC_PREFIX = '/plugins/dishes/public'
+const PREFIX_LS_KEY = 'dishes_api_prefix'
+
+function normalizePrefix(raw: string): string {
+  return `/${raw}`.replace(/\/+$/, '').replace(/\/{2,}/g, '/')
+}
+
+function envApiPrefix(): string | null {
+  const raw = import.meta.env.VITE_API_PREFIX
+  if (typeof raw !== 'string' || raw.trim() === '') return null
+  return normalizePrefix(raw.trim())
+}
+
 /**
- * 默认走 /apis/...：Halo 对 /apis/** 免 CSRF，提交点菜不再依赖页面注入的 CSRF token。
- * 若独立部署仍反代旧路径，可通过 VITE_API_PREFIX=/plugins/dishes/public 兼容（将启用 CSRF 流程）。
+ * 未设置 VITE_API_PREFIX 时：优先 /apis（免 CSRF），探测失败则回退 /plugins（兼容旧匿名 Role）。
+ * 显式配置 VITE_API_PREFIX 时不做自动切换。
  */
+let resolvedPrefix: string | null = envApiPrefix()
+let prefixProbe: Promise<string> | null = null
+
+function readCachedPrefix(): string | null {
+  if (envApiPrefix()) return null
+  try {
+    const v = localStorage.getItem(PREFIX_LS_KEY)
+    if (!v) return null
+    const n = normalizePrefix(v)
+    if (n === APIS_PUBLIC_PREFIX || n === PLUGINS_PUBLIC_PREFIX) return n
+  } catch {
+    // ignore
+  }
+  return null
+}
+
+function writeCachedPrefix(prefix: string) {
+  if (envApiPrefix()) return
+  try {
+    localStorage.setItem(PREFIX_LS_KEY, prefix)
+  } catch {
+    // ignore
+  }
+}
+
 function apiPrefix(): string {
-  const raw = import.meta.env.VITE_API_PREFIX ?? '/apis/plugins/dishes/public'
-  const s = typeof raw === 'string' ? raw : '/apis/plugins/dishes/public'
-  return `/${s}`.replace(/\/+$/, '').replace(/\/{2,}/g, '/')
+  if (resolvedPrefix) return resolvedPrefix
+  const cached = readCachedPrefix()
+  if (cached) {
+    resolvedPrefix = cached
+    return cached
+  }
+  return APIS_PUBLIC_PREFIX
+}
+
+function looksLikeHtmlOrLogin(text: string, res: Response): boolean {
+  const t = text.trim()
+  if (!t) return !res.ok
+  if (t.startsWith('<') || t.toLowerCase().includes('<!doctype')) return true
+  try {
+    const json = JSON.parse(t) as { ok?: unknown }
+    return json?.ok !== true
+  } catch {
+    return true
+  }
+}
+
+async function probePrefix(prefix: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${apiBase()}${prefix}/access/status`, {
+      method: 'GET',
+      headers: withAccessHeaders({ Accept: 'application/json' }),
+      credentials: 'include',
+    })
+    const text = await res.text()
+    return !looksLikeHtmlOrLogin(text, res)
+  } catch {
+    return false
+  }
+}
+
+async function ensureApiPrefix(): Promise<string> {
+  if (envApiPrefix()) {
+    resolvedPrefix = envApiPrefix()
+    return resolvedPrefix as string
+  }
+  if (resolvedPrefix) return resolvedPrefix
+  if (!prefixProbe) {
+    prefixProbe = (async () => {
+      const cached = readCachedPrefix()
+      const order =
+        cached === PLUGINS_PUBLIC_PREFIX
+          ? [PLUGINS_PUBLIC_PREFIX, APIS_PUBLIC_PREFIX]
+          : [APIS_PUBLIC_PREFIX, PLUGINS_PUBLIC_PREFIX]
+      for (const candidate of order) {
+        if (await probePrefix(candidate)) {
+          resolvedPrefix = candidate
+          writeCachedPrefix(candidate)
+          return candidate
+        }
+      }
+      // 都失败时仍用优先前缀，让上层抛出原始错误
+      resolvedPrefix = order[0]
+      return resolvedPrefix
+    })()
+  }
+  try {
+    return await prefixProbe
+  } catch (e) {
+    prefixProbe = null
+    throw e
+  }
 }
 
 /** Halo CsrfConfigurer 排除了 /api/**、/apis/**；仅非 apis 前缀才需要 CSRF。 */
@@ -193,6 +295,7 @@ function applyCsrfHeaders(headers: Record<string, string>) {
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
+  await ensureApiPrefix()
   const base = apiBase()
   const prefix = apiPrefix()
   const res = await fetch(`${base}${prefix}${path}`, {
@@ -209,6 +312,7 @@ export async function apiGet<T>(path: string): Promise<T> {
 }
 
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {
+  await ensureApiPrefix()
   if (requiresCsrf()) {
     await ensureCsrfForPost(false)
     if (!resolveCsrf()) {

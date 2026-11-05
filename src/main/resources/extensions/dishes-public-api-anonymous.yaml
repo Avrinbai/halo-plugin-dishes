@@ -12,15 +12,12 @@ metadata:
     rbac.authorization.halo.run/module: "Dishes"
     rbac.authorization.halo.run/display-name: "家庭私厨公共 API（匿名）"
 rules:
+  # 非资源型公开 API：/plugins 与 /apis 双前缀均需匿名可读可写（点菜提交为 POST）
   - nonResourceURLs:
       - "/plugins/dishes/public"
       - "/plugins/dishes/public/*"
-      - "/plugins/dishes/public/access/status"
-      - "/plugins/dishes/public/access/password-verify"
       - "/apis/plugins/dishes/public"
       - "/apis/plugins/dishes/public/*"
-      - "/apis/plugins/dishes/public/access/status"
-      - "/apis/plugins/dishes/public/access/password-verify"
     verbs:
       - get
       - create
