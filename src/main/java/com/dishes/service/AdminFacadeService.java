@@ -118,6 +118,7 @@ public class AdminFacadeService {
         Boolean notifyEnabled,
         String notifyChannel,
         String notifyWebhookUrl,
+        String publicBaseUrl,
         Boolean notifyOrderNowEnabled,
         Boolean notifyOrderReservationEnabled
     ) {
@@ -133,6 +134,7 @@ public class AdminFacadeService {
             notifyEnabled,
             notifyChannel,
             notifyWebhookUrl,
+            publicBaseUrl,
             notifyOrderNowEnabled,
             notifyOrderReservationEnabled
         );

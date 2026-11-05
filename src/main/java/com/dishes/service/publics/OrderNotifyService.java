@@ -24,6 +24,7 @@ public class OrderNotifyService {
     private static final Logger log = LoggerFactory.getLogger(OrderNotifyService.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final DateTimeFormatter MONTH_DAY_FMT = DateTimeFormatter.ofPattern("MM-dd");
+    private static final String DEFAULT_LOGO_PATH = "/plugins/dishes/assets/dishes-frontend/logo.png";
 
     private final DishesSettingsService settingsService;
 
@@ -54,6 +55,13 @@ public class OrderNotifyService {
         var description = "%s共%s道菜，点击查看菜品详情".formatted(periodName.isBlank() ? "本次" : periodName, itemCount);
         var pageUrl = resolvePublicPageUrl(settings, request);
         var picUrl = resolveLogoUrl(settings, request);
+
+        if (PublicSiteUrlResolver.isPrivateOrLocalHost(PublicSiteUrlResolver.normalizeOrigin(pageUrl))) {
+            log.warn(
+                "Notify page url looks private/local ({}), set publicBaseUrl in plugin settings for WeCom cards.",
+                pageUrl
+            );
+        }
 
         var payload = Map.of(
             "msgtype", "news",
@@ -97,26 +105,35 @@ public class OrderNotifyService {
         return "";
     }
 
-    private String resolvePublicPageUrl(DishesSettings.Spec settings, ServerHttpRequest request) {
-        var origin = request.getURI().getScheme() + "://" + request.getURI().getAuthority();
-        return origin + settingsService.normalizePublicPathForPage(settings.getPublicAccessUrl());
+    String resolvePublicPageUrl(DishesSettings.Spec settings, ServerHttpRequest request) {
+        var origin = resolvePublicOrigin(settings, request);
+        return PublicSiteUrlResolver.joinOriginAndPath(
+            origin,
+            settingsService.normalizePublicPathForPage(settings.getPublicAccessUrl())
+        );
     }
 
-    private String resolveLogoUrl(DishesSettings.Spec settings, ServerHttpRequest request) {
-        var origin = request.getURI().getScheme() + "://" + request.getURI().getAuthority();
+    String resolveLogoUrl(DishesSettings.Spec settings, ServerHttpRequest request) {
+        var origin = resolvePublicOrigin(settings, request);
+        var scheme = schemeOf(origin);
         var configured = settings == null ? "" : settingsService.normalizeLogoUrl(settings.getPublicLogoUrl());
         if (!configured.isBlank()) {
-            return toAbsoluteUrl(origin, request.getURI().getScheme(), configured);
+            return PublicSiteUrlResolver.toAbsoluteUrl(origin, scheme, configured);
         }
-        return origin + "/plugins/dishes/static/dishes-frontend/assets/logo.png";
+        return PublicSiteUrlResolver.joinOriginAndPath(origin, DEFAULT_LOGO_PATH);
     }
 
-    private String toAbsoluteUrl(String origin, String scheme, String rawUrl) {
-        var value = rawUrl == null ? "" : rawUrl.trim();
-        if (value.isBlank()) return "";
-        if (value.startsWith("http://") || value.startsWith("https://")) return value;
-        if (value.startsWith("//")) return scheme + ":" + value;
-        if (value.startsWith("/")) return origin + value;
-        return origin + "/" + value;
+    private String resolvePublicOrigin(DishesSettings.Spec settings, ServerHttpRequest request) {
+        var configured = settings == null ? "" : settings.getPublicBaseUrl();
+        return PublicSiteUrlResolver.resolveOrigin(configured, request);
+    }
+
+    private static String schemeOf(String origin) {
+        try {
+            var scheme = URI.create(origin).getScheme();
+            return scheme == null ? "https" : scheme;
+        } catch (Exception ignored) {
+            return "https";
+        }
     }
 }

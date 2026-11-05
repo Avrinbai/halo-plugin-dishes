@@ -1,4 +1,3 @@
-/** 推荐星级展示（★ / ☆），与点菜页、首页一致 */
 
 export function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n))

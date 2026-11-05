@@ -410,9 +410,11 @@ async function onSubmitNotesConfirmed(notes: Record<number, string>) {
   } catch (e) {
     submitModalOutcome.value = 'error'
     submitModalError.value = getApiErrorMessage(e, '提交失败', {
-      DISHES_ACCESS_DENIED: '访问授权已失效，请重新验证后提交',
+      DISHES_ACCESS_DENIED: '访问授权已失效或来源域名未放行，请重新验证 / 检查白名单后提交',
       DISHES_INVALID_MEAL_PERIOD_CODE: '餐段无效，请切换餐段后重试',
       DISHES_BAD_REQUEST: '提交内容不合法，请检查后重试',
+      CSRF_MISSING: '安全校验未就绪，请刷新页面后重试',
+      CSRF_EXPIRED: '安全校验已过期，请刷新页面后重试',
     })
   } finally {
     submitting.value = false

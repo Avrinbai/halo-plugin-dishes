@@ -50,6 +50,9 @@ public class DishesSettings extends AbstractExtension {
         @Schema(description = "前台域名白名单（逗号或换行分隔，留空表示不限制）")
         private String publicDomainWhitelist;
 
+        @Schema(description = "站点公网 Origin（如 https://blog.example.com），用于企业微信等通知卡片跳转；留空则自动推断")
+        private String publicBaseUrl;
+
         @Schema(description = "是否开启通知功能（预留）")
         private Boolean notifyEnabled;
 

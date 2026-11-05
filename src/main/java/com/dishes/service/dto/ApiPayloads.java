@@ -51,26 +51,26 @@ public final class ApiPayloads {
     }
 
     public static Map<String, Object> settingsPayload(DishesSettings.Spec spec, String mode) {
-        return Map.of(
-            "basic", Map.of(
-                "accessMode", mode,
-                "accessPassword", spec.getAccessPassword() == null ? "" : spec.getAccessPassword(),
-                "accessPasswordSet", spec.getAccessPassword() != null && !spec.getAccessPassword().isBlank(),
-                "publicAccessUrl", spec.getPublicAccessUrl() == null ? "" : spec.getPublicAccessUrl(),
-                "publicLogoUrl", spec.getPublicLogoUrl() == null ? "" : spec.getPublicLogoUrl(),
-                "publicSiteTitle", spec.getPublicSiteTitle() == null ? "" : spec.getPublicSiteTitle(),
-                "publicBrandTitle", spec.getPublicBrandTitle() == null ? "" : spec.getPublicBrandTitle(),
-                "publicBrandSubtitle", spec.getPublicBrandSubtitle() == null ? "" : spec.getPublicBrandSubtitle(),
-                "publicDomainWhitelist", spec.getPublicDomainWhitelist() == null ? "" : spec.getPublicDomainWhitelist(),
-                "defaultPublicAccessUrl", "/dishes"
-            ),
-            "notify", Map.of(
-                "enabled", spec.getNotifyEnabled() != null && spec.getNotifyEnabled(),
-                "channel", spec.getNotifyChannel() == null ? "" : spec.getNotifyChannel(),
-                "webhookUrl", spec.getNotifyWebhookUrl() == null ? "" : spec.getNotifyWebhookUrl(),
-                "orderNowEnabled", spec.getNotifyOrderNowEnabled() == null || spec.getNotifyOrderNowEnabled(),
-                "orderReservationEnabled", spec.getNotifyOrderReservationEnabled() != null && spec.getNotifyOrderReservationEnabled()
-            )
-        );
+        var basic = new java.util.LinkedHashMap<String, Object>();
+        basic.put("accessMode", mode);
+        basic.put("accessPassword", spec.getAccessPassword() == null ? "" : spec.getAccessPassword());
+        basic.put("accessPasswordSet", spec.getAccessPassword() != null && !spec.getAccessPassword().isBlank());
+        basic.put("publicAccessUrl", spec.getPublicAccessUrl() == null ? "" : spec.getPublicAccessUrl());
+        basic.put("publicLogoUrl", spec.getPublicLogoUrl() == null ? "" : spec.getPublicLogoUrl());
+        basic.put("publicSiteTitle", spec.getPublicSiteTitle() == null ? "" : spec.getPublicSiteTitle());
+        basic.put("publicBrandTitle", spec.getPublicBrandTitle() == null ? "" : spec.getPublicBrandTitle());
+        basic.put("publicBrandSubtitle", spec.getPublicBrandSubtitle() == null ? "" : spec.getPublicBrandSubtitle());
+        basic.put("publicDomainWhitelist", spec.getPublicDomainWhitelist() == null ? "" : spec.getPublicDomainWhitelist());
+        basic.put("defaultPublicAccessUrl", "/dishes");
+
+        var notify = new java.util.LinkedHashMap<String, Object>();
+        notify.put("enabled", spec.getNotifyEnabled() != null && spec.getNotifyEnabled());
+        notify.put("channel", spec.getNotifyChannel() == null ? "" : spec.getNotifyChannel());
+        notify.put("webhookUrl", spec.getNotifyWebhookUrl() == null ? "" : spec.getNotifyWebhookUrl());
+        notify.put("publicBaseUrl", spec.getPublicBaseUrl() == null ? "" : spec.getPublicBaseUrl());
+        notify.put("orderNowEnabled", spec.getNotifyOrderNowEnabled() == null || spec.getNotifyOrderNowEnabled());
+        notify.put("orderReservationEnabled", spec.getNotifyOrderReservationEnabled() != null && spec.getNotifyOrderReservationEnabled());
+
+        return Map.of("basic", basic, "notify", notify);
     }
 }

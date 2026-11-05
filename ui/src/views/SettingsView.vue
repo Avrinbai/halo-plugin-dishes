@@ -27,6 +27,8 @@ type SettingsResp = {
     enabled: boolean
     channel: string
     webhookUrl: string
+    /** 通知卡片跳转用的公网 Origin，如 https://blog.example.com */
+    publicBaseUrl: string
     orderNowEnabled: boolean
     orderReservationEnabled: boolean
   }
@@ -59,6 +61,7 @@ const form = reactive<SettingsResp>({
     enabled: false,
     channel: '',
     webhookUrl: '',
+    publicBaseUrl: '',
     orderNowEnabled: true,
     orderReservationEnabled: false,
   },
@@ -131,6 +134,7 @@ async function load() {
     form.notify.enabled = !!data.notify?.enabled
     form.notify.channel = data.notify?.channel ?? ''
     form.notify.webhookUrl = data.notify?.webhookUrl ?? ''
+    form.notify.publicBaseUrl = data.notify?.publicBaseUrl ?? ''
     form.notify.orderNowEnabled = data.notify?.orderNowEnabled ?? true
     form.notify.orderReservationEnabled = data.notify?.orderReservationEnabled ?? false
   } catch (e) {
@@ -167,6 +171,7 @@ async function save() {
         enabled: form.notify.enabled,
         channel: form.notify.channel,
         webhookUrl: form.notify.webhookUrl,
+        publicBaseUrl: form.notify.publicBaseUrl,
         orderNowEnabled: form.notify.orderNowEnabled,
         orderReservationEnabled: form.notify.orderReservationEnabled,
       },
@@ -430,6 +435,20 @@ onMounted(() => {
                 class="settings-input"
                 placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
               />
+            </div>
+            <div class="settings-field">
+              <div class="settings-field-label">公网访问地址</div>
+              <input
+                v-model="form.notify.publicBaseUrl"
+                type="text"
+                class="settings-input"
+                placeholder="https://blog.example.com"
+                :disabled="!form.notify.enabled"
+              />
+              <p class="settings-hint">
+                用于通知卡片跳转与封面图。反代/Docker 场景请填写浏览器可打开的公网 Origin（不含路径）；留空则优先用请求
+                Origin / X-Forwarded-* 自动推断。
+              </p>
             </div>
             <label class="settings-checkbox">
               <input v-model="form.notify.orderNowEnabled" type="checkbox" :disabled="!form.notify.enabled" />

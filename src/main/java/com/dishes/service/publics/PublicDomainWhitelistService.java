@@ -7,6 +7,7 @@ import java.net.URI;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Service;
 
@@ -22,14 +23,21 @@ public class PublicDomainWhitelistService {
     public void ensureAllowed(ServerHttpRequest request) {
         var spec = settingsService.safeReadSpec();
         var whitelist = parseWhitelist(spec.getPublicDomainWhitelist());
-        if (whitelist.isEmpty()) {
-            return;
-        }
-
         var originHost = extractHost(request.getHeaders().getFirst("Origin"));
         var refererHost = extractHost(request.getHeaders().getFirst("Referer"));
         var host = request.getHeaders().getFirst("Host");
         var hostOnly = host == null ? "" : host.toLowerCase(Locale.ROOT).split(":")[0].trim();
+
+        if (whitelist.isEmpty()) {
+            // /apis/** 在 Halo 侧免 CSRF；未配白名单时，拒绝浏览器跨站写请求（Origin ≠ Host）。
+            if (isMutating(request) && !originHost.isBlank() && !hostOnly.isBlank() && !originHost.equals(hostOnly)) {
+                throw new BusinessException(
+                    BusinessErrorCode.ACCESS_DENIED,
+                    "跨域请求被拒绝，请在插件设置中配置前台域名白名单，或使用同源访问"
+                );
+            }
+            return;
+        }
 
         if (matchesAny(originHost, whitelist) || matchesAny(refererHost, whitelist) || matchesAny(hostOnly, whitelist)) {
             return;
@@ -39,6 +47,15 @@ public class PublicDomainWhitelistService {
             BusinessErrorCode.ACCESS_DENIED,
             "请求来源域名不在白名单内"
         );
+    }
+
+    private boolean isMutating(ServerHttpRequest request) {
+        HttpMethod method = request.getMethod();
+        if (method == null) return false;
+        return method == HttpMethod.POST
+            || method == HttpMethod.PUT
+            || method == HttpMethod.PATCH
+            || method == HttpMethod.DELETE;
     }
 
     private Set<String> parseWhitelist(String raw) {

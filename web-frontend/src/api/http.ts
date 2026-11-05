@@ -3,10 +3,20 @@ function apiBase(): string {
   return ''
 }
 
+/**
+ * 默认走 /apis/...：Halo 对 /apis/** 免 CSRF，提交点菜不再依赖页面注入的 CSRF token。
+ * 若独立部署仍反代旧路径，可通过 VITE_API_PREFIX=/plugins/dishes/public 兼容（将启用 CSRF 流程）。
+ */
 function apiPrefix(): string {
-  const raw = import.meta.env.VITE_API_PREFIX ?? '/plugins/dishes/public'
-  const s = typeof raw === 'string' ? raw : '/plugins/dishes/public'
+  const raw = import.meta.env.VITE_API_PREFIX ?? '/apis/plugins/dishes/public'
+  const s = typeof raw === 'string' ? raw : '/apis/plugins/dishes/public'
   return `/${s}`.replace(/\/+$/, '').replace(/\/{2,}/g, '/')
+}
+
+/** Halo CsrfConfigurer 排除了 /api/**、/apis/**；仅非 apis 前缀才需要 CSRF。 */
+function requiresCsrf(): boolean {
+  const p = apiPrefix()
+  return !(p.startsWith('/apis/') || p.startsWith('/api/'))
 }
 
 const ACCESS_TOKEN_KEY = 'dishes_access_token'
@@ -73,7 +83,19 @@ function readMeta(name: string): string {
   }
 }
 
+/** 由 GET /csrf-metadata 写入；优先于页面注入，避免 SPA 长驻后 token 过期。 */
+let csrfMetaCache: { headerName: string; token: string } | null = null
+
 function resolveCsrf(): { headerName: string; token: string } | null {
+  try {
+    const c = csrfMetaCache
+    const hn = (c?.headerName ?? '').trim()
+    const tk = (c?.token ?? '').trim()
+    if (hn && tk) return { headerName: hn, token: tk }
+  } catch {
+    // ignore
+  }
+
   try {
     const fromWindow = (window as unknown as { __DISHES_CSRF__?: { headerName?: string; token?: string } })
       .__DISHES_CSRF__
@@ -88,15 +110,6 @@ function resolveCsrf(): { headerName: string; token: string } | null {
   const t2 = readMeta('dishes-csrf-token')
   if (h2 && t2) return { headerName: h2, token: t2 }
 
-  try {
-    const c = csrfMetaCache
-    const hn = (c?.headerName ?? '').trim()
-    const tk = (c?.token ?? '').trim()
-    if (hn && tk) return { headerName: hn, token: tk }
-  } catch {
-    // ignore
-  }
-
   const token =
     readCookie('XSRF-TOKEN') || readCookie('CSRF-TOKEN') || readCookie('X-CSRF-TOKEN')
   if (token) return { headerName: 'X-XSRF-TOKEN', token }
@@ -104,8 +117,16 @@ function resolveCsrf(): { headerName: string; token: string } | null {
   return null
 }
 
-/** 由 GET /csrf-metadata 写入；不依赖可读 Cookie（XSRF-TOKEN 可能为 HttpOnly）。 */
-let csrfMetaCache: { headerName: string; token: string } | null = null
+function clearCsrfState() {
+  csrfMetaCache = null
+  csrfWarmChain = null
+  try {
+    const w = window as unknown as { __DISHES_CSRF__?: { headerName?: string; token?: string } }
+    if (w.__DISHES_CSRF__) w.__DISHES_CSRF__ = undefined
+  } catch {
+    // ignore
+  }
+}
 
 async function loadCsrfMetadata(): Promise<void> {
   const base = apiBase()
@@ -130,11 +151,16 @@ async function loadCsrfMetadata(): Promise<void> {
   if (headerName && token) csrfMetaCache = { headerName, token }
 }
 
-/** 独立部署：拉取 CSRF 后再 POST，避免 Spring Security 返回 403 text/plain。 */
+/** 仅 /plugins 前缀需要：拉取 CSRF，避免 Spring Security 返回 403 text/plain。 */
 let csrfWarmChain: Promise<void> | null = null
 
-async function ensureCsrfForPost(): Promise<void> {
-  if (resolveCsrf()) return
+async function ensureCsrfForPost(forceRefresh = false): Promise<void> {
+  if (!requiresCsrf()) return
+  if (forceRefresh) {
+    clearCsrfState()
+  } else if (resolveCsrf()) {
+    return
+  }
   if (!csrfWarmChain) {
     csrfWarmChain = (async () => {
       await loadCsrfMetadata()
@@ -146,6 +172,7 @@ async function ensureCsrfForPost(): Promise<void> {
         headers: withAccessHeaders({ Accept: 'application/json' }),
         credentials: 'include',
       })
+      await loadCsrfMetadata()
     })()
   }
   try {
@@ -153,6 +180,15 @@ async function ensureCsrfForPost(): Promise<void> {
   } catch (e) {
     csrfWarmChain = null
     throw e
+  }
+}
+
+function applyCsrfHeaders(headers: Record<string, string>) {
+  const csrf = resolveCsrf()
+  if (!csrf) return
+  headers[csrf.headerName] = csrf.token
+  if (csrf.headerName !== 'X-XSRF-TOKEN') {
+    headers['X-XSRF-TOKEN'] = csrf.token
   }
 }
 
@@ -173,42 +209,72 @@ export async function apiGet<T>(path: string): Promise<T> {
 }
 
 export async function apiPost<T>(path: string, body: unknown): Promise<T> {
-  const base = apiBase()
-  const prefix = apiPrefix()
-  if (!resolveCsrf()) {
-    await ensureCsrfForPost()
-  }
-  if (!resolveCsrf()) {
-    throw new ApiError(
-      '无法获取 CSRF：请允许本站 Cookie，并确保请求使用 credentials: include（不要用 omit）',
-      'CSRF_MISSING',
-    )
-  }
-  const headers: HeadersInit = withAccessHeaders({
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-  })
-  const csrf = resolveCsrf()
-  if (csrf) {
-    ;(headers as Record<string, string>)[csrf.headerName] = csrf.token
-    // 兼容部分服务端网关只认 X-XSRF-TOKEN
-    if (csrf.headerName !== 'X-XSRF-TOKEN') {
-      ;(headers as Record<string, string>)['X-XSRF-TOKEN'] = csrf.token
+  if (requiresCsrf()) {
+    await ensureCsrfForPost(false)
+    if (!resolveCsrf()) {
+      throw new ApiError(
+        '无法获取 CSRF：请允许本站 Cookie，并确保请求使用 credentials: include（不要用 omit）',
+        'CSRF_MISSING',
+      )
     }
   }
+
+  const first = await postOnce<T>(path, body)
+  if (first.ok) return first.data
+
+  // CSRF 失效时 Spring 常返回 403 + 纯文本；刷新 token 后重试一次
+  if (requiresCsrf() && isCsrfLikeFailure(first.res, first.parseNote, first.rawHint)) {
+    await ensureCsrfForPost(true)
+    if (!resolveCsrf()) {
+      throw new ApiError('CSRF 已失效且无法刷新，请刷新页面后重试', 'CSRF_EXPIRED')
+    }
+    const second = await postOnce<T>(path, body)
+    if (second.ok) return second.data
+    throw toApiError(second.res, second.json, second.parseNote)
+  }
+
+  throw toApiError(first.res, first.json, first.parseNote)
+}
+
+async function postOnce<T>(
+  path: string,
+  body: unknown,
+): Promise<
+  | { ok: true; data: T }
+  | { ok: false; res: Response; json: unknown; parseNote?: string; rawHint?: string }
+> {
+  const base = apiBase()
+  const prefix = apiPrefix()
+  const headers: Record<string, string> = {
+    ...(withAccessHeaders({
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    }) as Record<string, string>),
+  }
+  if (requiresCsrf()) applyCsrfHeaders(headers)
+
   const res = await fetch(`${base}${prefix}${path}`, {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
     credentials: 'include',
   })
-  const { json, parseNote } = await readJsonBody(res)
+  const { json, parseNote, rawHint } = await readJsonBody(res)
 
   if (!res.ok || !isOkEnvelope(json)) {
-    throw toApiError(res, json, parseNote)
+    return { ok: false, res, json, parseNote, rawHint }
   }
+  return { ok: true, data: (json as { data: T }).data }
+}
 
-  return (json as { data: T }).data
+function isCsrfLikeFailure(res: Response, parseNote?: string, rawHint?: string): boolean {
+  if (res.status === 403) return true
+  const blob = `${parseNote ?? ''} ${rawHint ?? ''}`.toLowerCase()
+  return (
+    blob.includes('csrf') ||
+    blob.includes('an expected csrf') ||
+    blob.includes('invalid csrf')
+  )
 }
 
 function isOkEnvelope(v: unknown): v is { ok: true; data: unknown } {
@@ -218,20 +284,41 @@ function isOkEnvelope(v: unknown): v is { ok: true; data: unknown } {
 async function readJsonBody(res: Response): Promise<{
   json: unknown
   parseNote?: string
+  rawHint?: string
 }> {
   const text = await res.text()
   if (!text.trim()) {
-    return { json: {}, parseNote: '响应体为空' }
+    return {
+      json: {},
+      parseNote: describeNonJson(res, '响应体为空'),
+    }
   }
   try {
     return { json: JSON.parse(text) as unknown }
   } catch {
-    const hint =
-      text.trimStart().startsWith('<') || text.includes('<!DOCTYPE')
-        ? '收到 HTML 而非 JSON，多为未登录或接口无匿名访问权限'
-        : '响应不是合法 JSON'
-    return { json: {}, parseNote: hint }
+    const trimmed = text.trim()
+    const lower = trimmed.toLowerCase()
+    let hint: string
+    if (trimmed.startsWith('<') || lower.includes('<!doctype')) {
+      hint = '收到 HTML 而非 JSON，多为未登录或接口无匿名访问权限'
+    } else if (lower.includes('csrf')) {
+      hint = 'CSRF 校验失败，请刷新页面后重试'
+    } else if (res.status === 403) {
+      hint = '请求被拒绝（403），常见于 CSRF 失效或权限不足'
+    } else if (res.status >= 502 && res.status <= 504) {
+      hint = `网关错误（${res.status}），请稍后重试`
+    } else {
+      hint = `响应不是合法 JSON（HTTP ${res.status}）`
+    }
+    return { json: {}, parseNote: hint, rawHint: trimmed.slice(0, 160) }
   }
+}
+
+function describeNonJson(res: Response, fallback: string): string {
+  if (res.status === 403) return '请求被拒绝（403），常见于 CSRF 失效或权限不足'
+  if (res.status >= 502 && res.status <= 504) return `网关错误（${res.status}），请稍后重试`
+  if (!res.ok) return `请求失败（HTTP ${res.status}）${fallback ? `：${fallback}` : ''}`
+  return fallback
 }
 
 function resolveApiErrorMessage(res: Response, json: unknown, parseNote?: string): string {
@@ -239,7 +326,8 @@ function resolveApiErrorMessage(res: Response, json: unknown, parseNote?: string
     typeof json === 'object' &&
     json !== null &&
     'message' in json &&
-    typeof (json as { message: unknown }).message === 'string'
+    typeof (json as { message: unknown }).message === 'string' &&
+    (json as { message: string }).message.trim() !== ''
   ) {
     return (json as { message: string }).message
   }

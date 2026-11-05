@@ -138,6 +138,11 @@ public class DishesSettingsService {
             .orElse("");
     }
 
+    /** 规范化为 scheme://host[:port]，非法输入返回空串。 */
+    public String normalizePublicBaseUrl(String raw) {
+        return com.dishes.service.publics.PublicSiteUrlResolver.normalizeOrigin(raw);
+    }
+
     public String normalizePublicPathForPage(String raw) {
         var normalized = normalizePublicAccessUrl(raw);
         return normalized.isBlank() ? DEFAULT_PUBLIC_PATH : normalized;
@@ -158,6 +163,7 @@ public class DishesSettingsService {
         spec.setPublicBrandTitle("");
         spec.setPublicBrandSubtitle("");
         spec.setPublicDomainWhitelist("");
+        spec.setPublicBaseUrl("");
         spec.setNotifyEnabled(false);
         spec.setNotifyChannel("");
         spec.setNotifyWebhookUrl("");
